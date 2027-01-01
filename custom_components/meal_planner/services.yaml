@@ -1,0 +1,316 @@
+add_recipe:
+  fields:
+    name:
+      required: true
+      example: Spaghetti bolognese
+      selector:
+        text: null
+    ingredients:
+      required: true
+      example: '["500 g gehakt", "1 ui, gesnipperd", {"name": "spaghetti", "quantity": 300, "unit": "g"}]'
+      selector:
+        object: null
+    description:
+      required: false
+      selector:
+        text:
+          multiline: true
+    servings:
+      required: false
+      example: 4
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          mode: box
+    total_time:
+      required: false
+      example: 30
+      selector:
+        number:
+          min: 1
+          max: 20000
+          step: 1
+          mode: box
+    tags:
+      required: false
+      example: '["pasta", "snel"]'
+      selector:
+        text:
+          multiple: true
+    steps:
+      required: false
+      example: '["Kook de pasta.", "Bak de ui."]'
+      selector:
+        object: null
+    source_url:
+      required: false
+      selector:
+        text:
+          type: url
+    image_url:
+      required: false
+      selector:
+        text:
+          type: url
+    notes:
+      required: false
+      selector:
+        text:
+          multiline: true
+    favorite:
+      required: false
+      selector:
+        boolean: null
+import_recipe:
+  fields:
+    url:
+      required: true
+      example: https://example.com/recipe
+      selector:
+        text:
+          type: url
+    name:
+      required: false
+      selector:
+        text: null
+    tags:
+      required: false
+      example: '["pasta", "snel"]'
+      selector:
+        text:
+          multiple: true
+update_recipe:
+  fields:
+    recipe:
+      required: true
+      example: Spaghetti bolognese
+      selector:
+        text: null
+    name:
+      required: false
+      selector:
+        text: null
+    ingredients:
+      required: false
+      example: '["500 g gehakt", "1 ui, gesnipperd", {"name": "spaghetti", "quantity": 300, "unit": "g"}]'
+      selector:
+        object: null
+    description:
+      required: false
+      selector:
+        text:
+          multiline: true
+    servings:
+      required: false
+      example: 4
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          mode: box
+    total_time:
+      required: false
+      example: 30
+      selector:
+        number:
+          min: 1
+          max: 20000
+          step: 1
+          mode: box
+    tags:
+      required: false
+      example: '["pasta", "snel"]'
+      selector:
+        text:
+          multiple: true
+    steps:
+      required: false
+      example: '["Kook de pasta.", "Bak de ui."]'
+      selector:
+        object: null
+    source_url:
+      required: false
+      selector:
+        text:
+          type: url
+    image_url:
+      required: false
+      selector:
+        text:
+          type: url
+    notes:
+      required: false
+      selector:
+        text:
+          multiline: true
+    favorite:
+      required: false
+      selector:
+        boolean: null
+delete_recipe:
+  fields:
+    recipe:
+      required: true
+      example: Spaghetti bolognese
+      selector:
+        text: null
+get_recipes:
+  fields:
+    text:
+      required: false
+      example: pasta
+      selector:
+        text: null
+    tag:
+      required: false
+      selector:
+        text: null
+    ingredient:
+      required: false
+      example: kip
+      selector:
+        text: null
+get_recipe:
+  fields:
+    recipe:
+      required: true
+      example: Spaghetti bolognese
+      selector:
+        text: null
+get_plan:
+  fields:
+    start_date:
+      required: false
+      selector:
+        date: null
+    end_date:
+      required: false
+      selector:
+        date: null
+plan_meal:
+  fields:
+    date:
+      required: true
+      selector:
+        date: null
+    meal:
+      required: false
+      example: dinner
+      selector:
+        select:
+          options:
+          - breakfast
+          - lunch
+          - dinner
+          translation_key: meal
+    recipe:
+      required: false
+      example: Spaghetti bolognese
+      selector:
+        text: null
+    title:
+      required: false
+      example: Uit eten
+      selector:
+        text: null
+    servings:
+      required: false
+      selector:
+        number:
+          min: 0.5
+          max: 100
+          step: 0.5
+          mode: box
+    note:
+      required: false
+      selector:
+        text: null
+    replace:
+      required: false
+      selector:
+        boolean: null
+update_planned_meal:
+  fields:
+    entry_id:
+      required: true
+      selector:
+        text: null
+    date:
+      required: false
+      selector:
+        date: null
+    meal:
+      required: false
+      selector:
+        select:
+          options:
+          - breakfast
+          - lunch
+          - dinner
+          translation_key: meal
+    servings:
+      required: false
+      selector:
+        number:
+          min: 0.5
+          max: 100
+          step: 0.5
+          mode: box
+    note:
+      required: false
+      selector:
+        text: null
+remove_planned_meal:
+  fields:
+    entry_id:
+      required: true
+      selector:
+        text: null
+get_groceries:
+  fields:
+    start_date:
+      required: false
+      selector:
+        date: null
+    end_date:
+      required: false
+      selector:
+        date: null
+    include_added:
+      required: false
+      selector:
+        boolean: null
+add_groceries:
+  fields:
+    start_date:
+      required: false
+      selector:
+        date: null
+    end_date:
+      required: false
+      selector:
+        date: null
+    list:
+      required: false
+      selector:
+        entity:
+          filter:
+          - domain: todo
+    exclude:
+      required: false
+      example: '["ui"]'
+      selector:
+        text:
+          multiple: true
+    only:
+      required: false
+      selector:
+        text:
+          multiple: true
+    include_added:
+      required: false
+      selector:
+        boolean: null

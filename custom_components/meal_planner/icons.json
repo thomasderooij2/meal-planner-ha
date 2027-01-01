@@ -1,0 +1,52 @@
+{
+  "entity": {
+    "calendar": {
+      "plan": {
+        "default": "mdi:silverware-fork-knife"
+      }
+    },
+    "sensor": {
+      "dinner_today": {
+        "default": "mdi:pot-steam"
+      }
+    }
+  },
+  "services": {
+    "add_recipe": {
+      "service": "mdi:book-plus"
+    },
+    "import_recipe": {
+      "service": "mdi:link-plus"
+    },
+    "update_recipe": {
+      "service": "mdi:book-edit"
+    },
+    "delete_recipe": {
+      "service": "mdi:book-remove"
+    },
+    "get_recipes": {
+      "service": "mdi:book-search"
+    },
+    "get_recipe": {
+      "service": "mdi:book-open-variant"
+    },
+    "get_plan": {
+      "service": "mdi:calendar-week"
+    },
+    "plan_meal": {
+      "service": "mdi:calendar-plus"
+    },
+    "update_planned_meal": {
+      "service": "mdi:calendar-edit"
+    },
+    "remove_planned_meal": {
+      "service": "mdi:calendar-remove"
+    },
+    "get_groceries": {
+      "service": "mdi:basket-outline"
+    },
+    "add_groceries": {
+      "service": "mdi:cart-plus"
+    }
+  }
+}

@@ -1,0 +1,354 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Meal Planner",
+        "description": "Recipes, a week plan and the groceries for it.",
+        "data": {
+          "shopping_list": "Shopping list",
+          "servings": "Number of people",
+          "pantry": "Always at home"
+        },
+        "data_description": {
+          "shopping_list": "Groceries go to this list, unless you pick another one while shopping.",
+          "servings": "Used when you plan a meal without saying for how many.",
+          "pantry": "These are left out when groceries are put on the shopping list."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Meal Planner is set up already."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "shopping_list": "Shopping list",
+          "servings": "Number of people",
+          "pantry": "Always at home"
+        },
+        "data_description": {
+          "shopping_list": "Groceries go to this list, unless you pick another one while shopping.",
+          "servings": "Used when you plan a meal without saying for how many.",
+          "pantry": "These are left out when groceries are put on the shopping list."
+        }
+      }
+    }
+  },
+  "entity": {
+    "calendar": {
+      "plan": {
+        "name": "Meal plan"
+      }
+    },
+    "sensor": {
+      "dinner_today": {
+        "name": "Dinner today"
+      }
+    }
+  },
+  "selector": {
+    "meal": {
+      "options": {
+        "breakfast": "Breakfast",
+        "lunch": "Lunch",
+        "dinner": "Dinner"
+      }
+    }
+  },
+  "services": {
+    "add_recipe": {
+      "name": "Add recipe",
+      "description": "Saves a new recipe. Use this for a recipe that was described, photographed or dictated, and for a web page that import_recipe cannot read. Write it in the language the household uses.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name of the dish. Must be new."
+        },
+        "ingredients": {
+          "name": "Ingredients",
+          "description": "One entry per ingredient: a line such as '500 g gehakt' or '1 ui, gesnipperd', or an object with name, quantity, unit and note. Use the same plain product name in every recipe (always 'ui', not 'grote uien'), because equal names are added up on the shopping list. Use metric units."
+        },
+        "description": {
+          "name": "Description",
+          "description": "One or two sentences about the dish."
+        },
+        "servings": {
+          "name": "Servings",
+          "description": "How many people the ingredient amounts are for. Defaults to the normal number of people from the options."
+        },
+        "total_time": {
+          "name": "Total time",
+          "description": "Minutes from start to table."
+        },
+        "tags": {
+          "name": "Tags",
+          "description": "Short lower-case words to filter on, such as vegetarisch, pasta, snel. Reuse tags that get_recipes already returns."
+        },
+        "steps": {
+          "name": "Steps",
+          "description": "The method, one entry per step."
+        },
+        "source_url": {
+          "name": "Source",
+          "description": "Web address the recipe came from."
+        },
+        "image_url": {
+          "name": "Photo",
+          "description": "Web address of a photo (JPEG, PNG, WebP or AVIF). The photo is copied into Home Assistant."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Your own notes, such as 'kids like it without chilli'."
+        },
+        "favorite": {
+          "name": "Favorite",
+          "description": "Mark as a favorite."
+        }
+      }
+    },
+    "import_recipe": {
+      "name": "Import recipe from link",
+      "description": "Reads the recipe on a web page and saves it, with its photo. Try this first when you have a link. If the page has no readable recipe data, read the page yourself and use add_recipe with source_url. Check the ingredient names in the answer and tidy them with update_recipe if needed.",
+      "fields": {
+        "url": {
+          "name": "Link",
+          "description": "Web address of the recipe."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Use this name instead of the one on the page."
+        },
+        "tags": {
+          "name": "Tags",
+          "description": "Short lower-case words to filter on, such as vegetarisch, pasta, snel. Reuse tags that get_recipes already returns."
+        }
+      }
+    },
+    "update_recipe": {
+      "name": "Change recipe",
+      "description": "Changes the given fields of a recipe and leaves the rest. Lists are replaced as a whole.",
+      "fields": {
+        "recipe": {
+          "name": "Recipe",
+          "description": "The id or the exact name of the recipe."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New name."
+        },
+        "ingredients": {
+          "name": "Ingredients",
+          "description": "One entry per ingredient: a line such as '500 g gehakt' or '1 ui, gesnipperd', or an object with name, quantity, unit and note. Use the same plain product name in every recipe (always 'ui', not 'grote uien'), because equal names are added up on the shopping list. Use metric units. Replaces all current values."
+        },
+        "description": {
+          "name": "Description",
+          "description": "One or two sentences about the dish."
+        },
+        "servings": {
+          "name": "Servings",
+          "description": "How many people the ingredient amounts are for. Defaults to the normal number of people from the options."
+        },
+        "total_time": {
+          "name": "Total time",
+          "description": "Minutes from start to table."
+        },
+        "tags": {
+          "name": "Tags",
+          "description": "Short lower-case words to filter on, such as vegetarisch, pasta, snel. Reuse tags that get_recipes already returns."
+        },
+        "steps": {
+          "name": "Steps",
+          "description": "The method, one entry per step."
+        },
+        "source_url": {
+          "name": "Source",
+          "description": "Web address the recipe came from."
+        },
+        "image_url": {
+          "name": "Photo",
+          "description": "Web address of a photo (JPEG, PNG, WebP or AVIF). The photo is copied into Home Assistant."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Your own notes, such as 'kids like it without chilli'."
+        },
+        "favorite": {
+          "name": "Favorite",
+          "description": "Mark as a favorite."
+        }
+      }
+    },
+    "delete_recipe": {
+      "name": "Delete recipe",
+      "description": "Deletes a recipe for good. Days it was planned on keep its name.",
+      "fields": {
+        "recipe": {
+          "name": "Recipe",
+          "description": "The id or the exact name of the recipe."
+        }
+      }
+    },
+    "get_recipes": {
+      "name": "Find recipes",
+      "description": "Returns the saved recipes, without ingredients and steps. Without filters it returns all of them.",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "Words to look for in the name, description, tags and ingredients."
+        },
+        "tag": {
+          "name": "Tag",
+          "description": "Only recipes with this tag."
+        },
+        "ingredient": {
+          "name": "Ingredient",
+          "description": "Only recipes that use this ingredient."
+        }
+      }
+    },
+    "get_recipe": {
+      "name": "Get recipe",
+      "description": "Returns one recipe with its ingredients and steps.",
+      "fields": {
+        "recipe": {
+          "name": "Recipe",
+          "description": "The id or the exact name of the recipe."
+        }
+      }
+    },
+    "get_plan": {
+      "name": "Get plan",
+      "description": "Returns the planned meals in a period, each with the id that the other actions need.",
+      "fields": {
+        "start_date": {
+          "name": "Start date",
+          "description": "First day. Defaults to today."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "Last day, included. Defaults to six days after the start date."
+        }
+      }
+    },
+    "plan_meal": {
+      "name": "Plan meal",
+      "description": "Puts a recipe on a day. Give a title instead of a recipe for something without one, such as leftovers or eating out.",
+      "fields": {
+        "date": {
+          "name": "Date",
+          "description": "The day."
+        },
+        "meal": {
+          "name": "Meal",
+          "description": "Defaults to dinner."
+        },
+        "recipe": {
+          "name": "Recipe",
+          "description": "The id or the exact name of the recipe."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Free text, when there is no recipe."
+        },
+        "servings": {
+          "name": "Servings",
+          "description": "How many people eat. Defaults to the normal number of people from the options."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Anything to remember for that day."
+        },
+        "replace": {
+          "name": "Replace",
+          "description": "Take off what was planned for that meal on that day."
+        }
+      }
+    },
+    "update_planned_meal": {
+      "name": "Change planned meal",
+      "description": "Moves a planned meal to another day, or changes its servings or note.",
+      "fields": {
+        "entry_id": {
+          "name": "Planned meal",
+          "description": "The id from get_plan."
+        },
+        "date": {
+          "name": "Date",
+          "description": "The new day."
+        },
+        "meal": {
+          "name": "Meal",
+          "description": "Breakfast, lunch or dinner."
+        },
+        "servings": {
+          "name": "Servings",
+          "description": "How many people eat. Defaults to the normal number of people from the options."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Anything to remember for that day."
+        }
+      }
+    },
+    "remove_planned_meal": {
+      "name": "Remove planned meal",
+      "description": "Takes a meal off the plan. Groceries that are on the shopping list already stay there.",
+      "fields": {
+        "entry_id": {
+          "name": "Planned meal",
+          "description": "The id from get_plan."
+        }
+      }
+    },
+    "get_groceries": {
+      "name": "Get groceries",
+      "description": "Returns what the planned meals need, added up, without putting it on the shopping list. Items marked pantry are normally at home.",
+      "fields": {
+        "start_date": {
+          "name": "Start date",
+          "description": "First day. Defaults to today."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "Last day, included. Defaults to six days after the start date."
+        },
+        "include_added": {
+          "name": "Include what was added before",
+          "description": "Also count meals whose ingredients were already put on the shopping list."
+        }
+      }
+    },
+    "add_groceries": {
+      "name": "Add groceries to shopping list",
+      "description": "Adds up the ingredients of the planned meals and puts them on the shopping list. Meals that were added before are skipped, and things that are always at home are left out.",
+      "fields": {
+        "start_date": {
+          "name": "Start date",
+          "description": "First day. Defaults to today."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "Last day, included. Defaults to six days after the start date."
+        },
+        "list": {
+          "name": "Shopping list",
+          "description": "Use another list than the one in the options."
+        },
+        "exclude": {
+          "name": "Leave out",
+          "description": "Names of ingredients that are at home already."
+        },
+        "only": {
+          "name": "Only",
+          "description": "Put only these ingredients on the list, also if they are normally at home."
+        },
+        "include_added": {
+          "name": "Include what was added before",
+          "description": "Also count meals whose ingredients were already put on the shopping list."
+        }
+      }
+    }
+  }
+}

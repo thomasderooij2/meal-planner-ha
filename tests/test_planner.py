@@ -1,0 +1,159 @@
+"""The actions, from recipe to shopping list."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+import voluptuous as vol
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+JPEG = b"\xff\xd8\xff\xe0photo"
+FETCH = "custom_components.meal_planner.{}.fetch"
+
+
+def today(add=0):
+    return (dt_util.now().date() + timedelta(days=add)).isoformat()
+
+
+async def add(act, name, *ingredients, servings=2, **more):
+    return (await act("add_recipe", name=name, ingredients=list(ingredients), servings=servings, **more))["recipe"]
+
+
+async def test_recipes(hass, act):
+    recipe = await add(act, "Pasta", "500 g pasta", {"name": "ui", "quantity": 2, "unit": "stuks"}, tags=["Snel", "snel "])
+    assert recipe["tags"] == ["snel"]
+    assert recipe["ingredients"][1] == {"name": "ui", "quantity": 2, "unit": "", "note": ""}
+    assert (await act("get_recipe", recipe="pasta"))["recipe"] == recipe
+    with pytest.raises(ServiceValidationError, match="already"):
+        await add(act, " PASTA", "x")
+    await act("update_recipe", recipe=recipe["id"], notes="Lekker", total_time=20)
+    found = (await act("get_recipe", recipe="Pasta"))["recipe"]
+    assert (found["notes"], found["total_time"], len(found["ingredients"])) == ("Lekker", 20, 2)
+    assert len((await act("get_recipes", ingredient="ui"))["recipes"]) == 1
+    assert (await act("get_recipes", text="vis"))["recipes"] == []
+    with pytest.raises(vol.Invalid):
+        await act("update_recipe", recipe="Pasta", source_url="javascript:alert(1)")
+    await act("delete_recipe", recipe="Pasta")
+    with pytest.raises(ServiceValidationError):
+        await act("get_recipe", recipe="Pasta")
+
+
+async def test_import(hass, act, hass_client_no_auth):
+    html = (
+        '<script type="application/ld+json">{"@type":"Recipe","name":"Soep","recipeIngredient":["1 l water","3 wortels"],'
+        '"image":"https://example.com/a.jpg"}</script>'
+    )
+    with patch(FETCH.format("importer"), return_value=(html.encode(), None)), patch(FETCH.format("planner"), return_value=(JPEG, None)):
+        recipe = (await act("import_recipe", url="https://example.com/soep", tags="soep,snel"))["recipe"]
+    assert recipe["source_url"] == "https://example.com/soep"
+    assert recipe["tags"] == ["snel", "soep"]
+    client = await hass_client_no_auth()
+    answer = await client.get(f"/api/meal_planner/image/{recipe['image']}")
+    assert (answer.status, answer.content_type, await answer.read()) == (200, "image/jpeg", JPEG)
+    assert (await client.get("/api/meal_planner/image/..%2F..%2Fsecrets.yaml")).status in (400, 404)
+    with patch(FETCH.format("planner"), return_value=(b"<svg>", None)):
+        answer = await act("update_recipe", recipe="Soep", image_url="https://example.com/b.svg")
+    assert "without the photo" in answer["warning"]
+    assert answer["recipe"]["image"] == recipe["image"]
+    await act("delete_recipe", recipe="Soep")
+    assert (await client.get(f"/api/meal_planner/image/{recipe['image']}")).status == 404
+
+
+async def test_shopping(hass, act, on_list):
+    await hass.services.async_call("todo", "add_item", {"entity_id": "todo.shopping_list", "item": "Zeep (AH)"}, blocking=True)
+    await hass.services.async_call("todo", "add_item", {"entity_id": "todo.shopping_list", "item": "Room"}, blocking=True)
+    await add(act, "Pasta", "300 g pasta", "1 ui", "zout", "room")
+    await add(act, "Soep", "3 Ui", "1 l bouillon", servings=4)
+    await act("plan_meal", date=today(), recipe="Pasta", servings=4)
+    soup = (await act("plan_meal", date=today(1), recipe="Soep"))["meal"]
+    await act("plan_meal", date=today(2), title="Uit eten")
+    await act("plan_meal", date=today(9), recipe="Pasta")
+
+    items = {item["name"]: item for item in (await act("get_groceries"))["items"]}
+    assert items["ui"]["text"] == "Ui (4)"  # 2 and 1.5, rounded up
+    assert items["ui"]["recipes"] == ["Pasta", "Soep"]
+    assert items["zout"]["pantry"]
+
+    answer = await act("add_groceries", exclude=["bouillon"])
+    assert answer["added"] == ["Pasta (600 g)", "Ui (4)"]
+    assert answer["skipped"] == ["Bouillon (500 ml)", "Zout"]
+    assert await on_list() == ["Zeep (AH)", "Room", "Pasta (600 g)", "Ui (4)"]
+
+    assert (await act("add_groceries"))["added"] == []  # not twice
+
+    await act("update_planned_meal", entry_id=soup["id"], servings=4)  # two more people
+    assert (await act("add_groceries"))["added"] == ["Bouillon (500 ml)", "Ui (6)"]
+    assert await on_list() == ["Zeep (AH)", "Room", "Pasta (600 g)", "Ui (6)", "Bouillon (500 ml)"]
+
+    answer = await act("add_groceries", include_added=True, only=["zout"])
+    assert answer["added"] == ["Zout"]
+    with pytest.raises(ServiceValidationError, match="not available"):
+        await act("add_groceries", list="todo.none")
+
+
+async def test_plan_and_entities(hass, act, freezer: FrozenDateTimeFactory):
+    freezer.move_to("2027-01-04 12:00:00+01:00")
+    await add(act, "Pasta", "300 g pasta")
+    await act("plan_meal", date=today(), recipe="Pasta")
+    await act("plan_meal", date=today(), title="Brood", meal="lunch")
+    await act("plan_meal", date=today(1), title="Restjes")
+    sensor = "sensor.dinner_today"
+    ids = [state.entity_id for state in hass.states.async_all(("sensor", "calendar"))]
+    assert hass.states.get(sensor), ids
+    assert hass.states.get(sensor).state == "Pasta"
+    calendar = next(i for i in ids if i.startswith("calendar."))
+    assert hass.states.get(calendar).attributes["message"] == "Pasta"
+    events = await hass.services.async_call(
+        "calendar", "get_events", {"entity_id": calendar, "start_date_time": "2027-01-04 00:00:00", "end_date_time": "2027-01-06 00:00:00"}, blocking=True, return_response=True
+    )
+    assert [e["summary"] for e in events[calendar]["events"]] == ["Lunch: Brood", "Pasta", "Restjes"]
+
+    freezer.move_to("2027-01-05 00:00:00+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(sensor).state == "Restjes"
+
+    await act("plan_meal", date=today(), title="Pizza", replace=True)
+    assert hass.states.get(sensor).state == "Pizza"
+    await act("delete_recipe", recipe="Pasta")
+    meals = (await act("get_plan", start_date="2027-01-04"))["meals"]
+    assert [m["title"] for m in meals] == ["Brood", "Pasta", "Pizza"]
+    await act("remove_planned_meal", False, entry_id=meals[2]["id"])
+    assert hass.states.get(sensor).state == "unknown"
+    for wrong in ({}, {"title": "a", "recipe": "b"}):
+        with pytest.raises(ServiceValidationError):
+            await act("plan_meal", date=today(), **wrong)
+
+
+async def test_page_and_reload(hass, act, entry, hass_ws_client, hass_read_only_access_token):
+    await add(act, "Pasta", "300 g pasta")
+    client = await hass_ws_client(hass, hass_read_only_access_token)  # not an administrator
+    await client.send_json_auto_id({"type": "meal_planner/subscribe"})
+    assert (await client.receive_json())["success"]
+    assert [r["name"] for r in (await client.receive_json())["event"]["recipes"]] == ["Pasta"]
+    await act("plan_meal", date=today(), recipe="Pasta")
+    assert len((await client.receive_json())["event"]["plan"]) == 1
+
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(flow["flow_id"], {"shopping_list": "todo.shopping_list", "servings": 5, "pantry": ["pasta"]})
+    assert (await client.receive_json())["event"]["servings"] == 5
+    assert (await act("add_groceries"))["added"] == []
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert len((await act("get_recipes"))["recipes"]) == 1
+    assert len((await act("get_plan"))["meals"]) == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    with pytest.raises(ServiceValidationError, match="not set up"):
+        await act("get_recipes")
+
+
+async def test_setup_form(hass):
+    form = await hass.config_entries.flow.async_init("meal_planner", context={"source": "user"})
+    assert form["type"] is FlowResultType.FORM
+    done = await hass.config_entries.flow.async_configure(form["flow_id"], {"shopping_list": "todo.x", "servings": 4})
+    assert done["type"] is FlowResultType.CREATE_ENTRY
+    assert done["options"]["servings"] == 4

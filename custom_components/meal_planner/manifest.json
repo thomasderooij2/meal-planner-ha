@@ -1,0 +1,14 @@
+{
+  "domain": "meal_planner",
+  "name": "Meal Planner",
+  "codeowners": ["@thomasderooij2"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom", "todo", "websocket_api"],
+  "documentation": "https://github.com/thomasderooij2/meal-planner-ha",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/thomasderooij2/meal-planner-ha/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

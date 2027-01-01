@@ -1,0 +1,340 @@
+"""The recipes and the week plan, kept in Home Assistant's own storage."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import ingredients as ing
+from .const import (
+    CONF_LIST,
+    CONF_PANTRY,
+    CONF_SERVINGS,
+    DEFAULT_PANTRY,
+    DEFAULT_SERVINGS,
+    DOMAIN,
+    MEALS,
+)
+from .importer import MAX_IMAGE, ImportFailed, fetch, image_type
+
+type PlannerEntry = ConfigEntry[Planner]
+
+
+class Planner:
+    """Everything Meal Planner knows, and the only place that changes it."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.recipes: dict[str, dict[str, Any]] = {}
+        self.plan: dict[str, dict[str, Any]] = {}
+        self.images = Path(hass.config.path(DOMAIN, "images"))
+        self._store: Store[dict[str, Any]] = Store(hass, 1, DOMAIN)
+        self._listeners: set[Callable[[], None]] = set()
+        self._shopping = asyncio.Lock()
+
+    async def load(self) -> None:
+        """Read what was stored."""
+        data = await self._store.async_load() or {}
+        self.recipes = data.get("recipes", {})
+        self.plan = data.get("plan", {})
+
+    async def _save(self) -> None:
+        await self._store.async_save({"recipes": self.recipes, "plan": self.plan})
+        self.notify()
+
+    @callback
+    def listen(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call listener after every change."""
+        self._listeners.add(listener)
+        return lambda: self._listeners.discard(listener)
+
+    @callback
+    def notify(self) -> None:
+        """Tell the page and the entities that something changed."""
+        for listener in list(self._listeners):
+            listener()
+
+    @property
+    def servings(self) -> int:
+        """How many people normally eat."""
+        return int(self.entry.options.get(CONF_SERVINGS, DEFAULT_SERVINGS))
+
+    @property
+    def pantry(self) -> list[str]:
+        """What is always at home."""
+        return self.entry.options.get(CONF_PANTRY, DEFAULT_PANTRY)
+
+    # Recipes
+
+    def find(self, recipe: str) -> dict[str, Any]:
+        """Find a recipe by id or by its full name."""
+        if found := self.recipes.get(recipe):
+            return found
+        same = [r for r in self.recipes.values() if ing.key(r["name"]) == ing.key(recipe)]
+        if len(same) == 1:
+            return same[0]
+        raise ServiceValidationError(
+            f"More than one recipe is called '{recipe}'; use the recipe id" if same else f"There is no recipe '{recipe}'"
+        )
+
+    def search(self, text: str = "", tag: str = "", ingredient: str = "") -> list[dict[str, Any]]:
+        """Find recipes, sorted by name."""
+        words = ing.key(text).split()
+        out = []
+        for recipe in self.recipes.values():
+            names = [ing.key(item["name"]) for item in recipe["ingredients"]]
+            hay = " ".join([ing.key(recipe["name"]), ing.key(recipe["description"]), *recipe["tags"], *names])
+            if (
+                all(word in hay for word in words)
+                and (not tag or ing.key(tag) in recipe["tags"])
+                and (not ingredient or any(ing.key(ingredient) in name for name in names))
+            ):
+                out.append(recipe)
+        return sorted(out, key=lambda recipe: ing.key(recipe["name"]))
+
+    async def add_recipe(self, data: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+        """Store a new recipe. Also returns what went wrong with the photo, if anything."""
+        name = " ".join(data["name"].split())
+        if any(ing.key(recipe["name"]) == ing.key(name) for recipe in self.recipes.values()):
+            raise ServiceValidationError(f"There already is a recipe called '{name}'. Change it, or use another name")
+        recipe = {
+            "id": uuid4().hex,
+            "name": name,
+            "description": "",
+            "servings": self.servings,
+            "total_time": None,
+            "tags": [],
+            "ingredients": [],
+            "steps": [],
+            "source_url": None,
+            "notes": "",
+            "favorite": False,
+            "image": None,
+            "created": dt_util.utcnow().isoformat(),
+        }
+        problem = await self._fill(recipe, data)
+        self.recipes[recipe["id"]] = recipe
+        await self._save()
+        return recipe, problem
+
+    async def update_recipe(self, recipe_id: str, data: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+        """Change the given fields of a recipe."""
+        recipe = self.find(recipe_id)
+        if "name" in data and any(
+            ing.key(other["name"]) == ing.key(data["name"]) and other is not recipe for other in self.recipes.values()
+        ):
+            raise ServiceValidationError(f"There already is a recipe called '{data['name']}'")
+        problem = await self._fill(recipe, data)
+        await self._save()
+        return recipe, problem
+
+    async def _fill(self, recipe: dict[str, Any], data: dict[str, Any]) -> str | None:
+        for field in ("description", "servings", "total_time", "steps", "source_url", "notes", "favorite"):
+            if field in data:
+                recipe[field] = data[field]
+        if "name" in data:
+            recipe["name"] = " ".join(data["name"].split())
+        if "tags" in data:
+            recipe["tags"] = sorted({ing.key(tag) for tag in data["tags"] if tag.strip()})
+        if "ingredients" in data:
+            recipe["ingredients"] = [ing.clean(item) for item in data["ingredients"]]
+        if "image_url" not in data:
+            return None
+        if not data["image_url"]:
+            await self._drop_image(recipe)
+            return None
+        try:
+            body, _ = await fetch(self.hass, data["image_url"], MAX_IMAGE)
+            if not image_type(body):
+                raise ImportFailed("The photo is not a JPEG, PNG, WebP or AVIF file")
+        except ImportFailed as err:
+            return f"Saved without the photo. {err}"
+        await self._drop_image(recipe)
+        image = uuid4().hex
+        await self.hass.async_add_executor_job(self._write_image, image, body)
+        recipe["image"] = image
+        return None
+
+    def _write_image(self, image: str, body: bytes) -> None:
+        self.images.mkdir(parents=True, exist_ok=True)
+        (self.images / image).write_bytes(body)
+
+    async def _drop_image(self, recipe: dict[str, Any]) -> None:
+        if recipe["image"]:
+            path = self.images / recipe["image"]
+            await self.hass.async_add_executor_job(lambda: path.unlink(missing_ok=True))
+            recipe["image"] = None
+
+    async def delete_recipe(self, recipe_id: str) -> dict[str, Any]:
+        """Delete a recipe. Days it was planned on keep its name."""
+        recipe = self.find(recipe_id)
+        del self.recipes[recipe["id"]]
+        for entry in self.plan.values():
+            if entry["recipe_id"] == recipe["id"]:
+                entry.update(recipe_id=None, title=recipe["name"])
+        await self._drop_image(recipe)
+        await self._save()
+        return recipe
+
+    # The plan
+
+    def title(self, entry: dict[str, Any]) -> str:
+        """What is for dinner."""
+        recipe = self.recipes.get(entry["recipe_id"] or "")
+        return recipe["name"] if recipe else entry["title"]
+
+    def planned(self, start: date, end: date) -> list[dict[str, Any]]:
+        """Return the meals from start up to and including end, in order."""
+        first, last = start.isoformat(), end.isoformat()
+        return sorted(
+            (entry for entry in self.plan.values() if first <= entry["date"] <= last),
+            key=lambda entry: (entry["date"], MEALS.index(entry["meal"])),
+        )
+
+    async def plan_meal(
+        self, day: date, meal: str, recipe: str | None, title: str | None, servings: float | None, note: str, replace: bool
+    ) -> dict[str, Any]:
+        """Put a recipe, or just a few words, on a day."""
+        if bool(recipe) == bool(title):
+            raise ServiceValidationError("Give a recipe or a title, and not both")
+        entry = {
+            "id": uuid4().hex,
+            "date": day.isoformat(),
+            "meal": meal,
+            "recipe_id": self.find(recipe)["id"] if recipe else None,
+            "title": title or "",
+            "servings": servings or self.servings,
+            "note": note,
+            "shopped_servings": 0,
+        }
+        if replace:
+            for old in self.planned(day, day):
+                if old["meal"] == meal:
+                    del self.plan[old["id"]]
+        self.plan[entry["id"]] = entry
+        await self._save()
+        return entry
+
+    def _entry(self, entry_id: str) -> dict[str, Any]:
+        if entry_id not in self.plan:
+            raise ServiceValidationError(f"There is no planned meal '{entry_id}'")
+        return self.plan[entry_id]
+
+    async def update_meal(self, entry_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Move a planned meal, or change it."""
+        entry = self._entry(entry_id)
+        if "date" in data:
+            entry["date"] = data["date"].isoformat()
+        entry.update({field: data[field] for field in ("meal", "servings", "note") if field in data})
+        await self._save()
+        return entry
+
+    async def remove_meal(self, entry_id: str) -> None:
+        """Take a meal off the plan."""
+        del self.plan[self._entry(entry_id)["id"]]
+        await self._save()
+
+    # Shopping
+
+    def needed(self, start: date, end: date, again: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Add up what the planned meals need, leaving out what was put on the list before."""
+        found: dict[str, dict[str, Any]] = {}
+        entries = []
+        for entry in self.planned(start, end):
+            recipe = self.recipes.get(entry["recipe_id"] or "")
+            people = entry["servings"] - (0 if again else entry["shopped_servings"])
+            if not recipe or people <= 0:
+                continue
+            entries.append(entry)
+            for item in recipe["ingredients"]:
+                line = found.setdefault(
+                    ing.key(item["name"]),
+                    {
+                        "name": item["name"],
+                        "amounts": {},
+                        "recipes": [],
+                        "pantry": ing.in_pantry(item["name"], self.pantry),
+                    },
+                )
+                if item["quantity"] is not None:
+                    ing.add_amount(line["amounts"], item["quantity"] * people / recipe["servings"], item["unit"])
+                if recipe["name"] not in line["recipes"]:
+                    line["recipes"].append(recipe["name"])
+        for line in found.values():
+            line["text"] = ing.item_text(line["name"], line["amounts"])
+        return sorted(found.values(), key=lambda line: ing.key(line["name"])), entries
+
+    async def shop(
+        self,
+        start: date,
+        end: date,
+        context: Context,
+        target: str | None = None,
+        only: list[str] | None = None,
+        exclude: list[str] | None = None,
+        again: bool = False,
+    ) -> dict[str, Any]:
+        """Put what is needed on the shopping list."""
+        target = target or self.entry.options.get(CONF_LIST) or ""
+        state = self.hass.states.get(target)
+        if not target.startswith("todo.") or state is None or state.state == "unavailable":
+            raise ServiceValidationError(f"The shopping list '{target}' is not available")
+
+        async def call(service: str, **data: Any) -> Any:
+            return await self.hass.services.async_call(
+                "todo",
+                service,
+                {"entity_id": target, **data},
+                blocking=True,
+                context=context,
+                return_response=service == "get_items",
+            )
+
+        async with self._shopping:
+            lines, entries = self.needed(start, end, again)
+            skip = {ing.key(name) for name in exclude or []}
+            wanted = {ing.key(name) for name in only} if only is not None else None
+            chosen, skipped = [], []
+            for line in lines:
+                name = ing.key(line["name"])
+                use = name in wanted if wanted is not None else not line["pantry"] and name not in skip
+                (chosen if use else skipped).append(line)
+
+            # A line we wrote before gets the new total; what somebody typed by hand stays as it is.
+            on_list: dict[str, tuple[str, dict[str, float]]] = {}
+            answer = await call("get_items", status=["needs_action"])
+            for item in answer.get(target, {}).get("items", []):
+                if read := ing.read_item(item["summary"]):
+                    on_list[ing.key(read[0])] = (item.get("uid") or item["summary"], read[1])
+            before = [(entry, entry["servings"]) for entry in entries]
+            added = []
+            for line in chosen:
+                there = on_list.get(ing.key(line["name"]))
+                if there and not line["amounts"]:
+                    continue
+                if there and there[1]:
+                    total = dict(there[1])
+                    for unit, value in line["amounts"].items():
+                        total[unit] = total.get(unit, 0) + value
+                    text = ing.item_text(line["name"], total)
+                    await call("update_item", item=there[0], rename=text)
+                else:
+                    text = line["text"]
+                    await call("add_item", item=text)
+                added.append(text)
+            for entry, servings in before:
+                entry["shopped_servings"] = max(servings, entry["shopped_servings"])
+            await self._save()
+        return {"list": target, "added": added, "skipped": [line["text"] for line in skipped]}
+
