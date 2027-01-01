@@ -226,6 +226,25 @@ class MealPlannerPanel extends HTMLElement {
     });
   }
 
+  /** Send a photo from this device. It is made smaller first, which also turns iPhone photos into JPEG. */
+  async _upload(id, file) {
+    let body;
+    try {
+      const picture = await createImageBitmap(file);
+      const scale = Math.min(1, 1280 / Math.max(picture.width, picture.height));
+      const canvas = h("canvas", { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) });
+      const paint = canvas.getContext("2d");
+      paint.fillStyle = "#fff";
+      paint.fillRect(0, 0, canvas.width, canvas.height);
+      paint.drawImage(picture, 0, 0, canvas.width, canvas.height);
+      body = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85));
+    } catch { /* told below */ }
+    if (!body) throw new Error("This photo can't be read. Choose a JPEG or PNG");
+    const answer = await this._hass.fetchWithAuth(`/api/meal_planner/recipe/${id}/image`, { method: "POST", body });
+    if (!answer.ok) throw new Error((await answer.json().catch(() => ({}))).message || "The photo could not be saved");
+    return (await answer.json()).image;
+  }
+
   _message(err) {
     return (err.message || "Meal Planner could not be reached").replace(/^Validation error: /, "");
   }
@@ -594,7 +613,7 @@ class MealPlannerPanel extends HTMLElement {
     const load = () => this._run(() => {
       if (!url.value.trim()) throw new Error("Paste a link first");
       return this._call("import_recipe", { url: url.value.trim() });
-    }, (answer) => this._showWhenThere(answer.recipe.id));
+    }, (answer) => this._showWhenThere(answer.recipe));
     url.addEventListener("keydown", (ev) => ev.key === "Enter" && load());
     this._dialog("Add recipe", [
       field("Link to a recipe", url),
@@ -604,9 +623,11 @@ class MealPlannerPanel extends HTMLElement {
     url.focus();
   }
 
-  _showWhenThere(id) {
-    if (this._recipe(id)) this._showRecipe(id);
-    else setTimeout(() => this._recipe(id) && this._showRecipe(id), 500);
+  /** Show a recipe that was just saved, once this page has the new version of it. */
+  _showWhenThere(saved, tries = 30) {
+    const recipe = this._recipe(saved.id);
+    if (recipe && (recipe.image === saved.image || !tries)) this._showRecipe(saved.id);
+    else if (tries) setTimeout(() => this._showWhenThere(saved, tries - 1), 100);
   }
 
   _editRecipe(recipe) {
@@ -624,8 +645,9 @@ class MealPlannerPanel extends HTMLElement {
     const notes = area(old.notes, 2);
     const source = text(old.source_url, { type: "url" });
     const image = text("", { type: "url", placeholder: old.image ? "Leave empty to keep the photo" : "https://" });
+    const file = h("input", { type: "file", accept: "image/*" });
     const lines = (input) => input.value.split("\n").map((line) => line.trim()).filter(Boolean);
-    const save = () => this._run(() => {
+    const save = () => this._run(async () => {
       if (!name.value.trim()) throw new Error("Give the recipe a name");
       if (!lines(ingredients).length) throw new Error("Add at least one ingredient");
       const data = {
@@ -635,9 +657,17 @@ class MealPlannerPanel extends HTMLElement {
         ingredients: lines(ingredients).map((line) => before.get(line) || line),
         steps: lines(steps), description: description.value, notes: notes.value, source_url: source.value.trim() || null,
       };
-      if (image.value.trim()) data.image_url = image.value.trim();
-      return recipe ? this._call("update_recipe", { recipe: recipe.id, ...data }) : this._call("add_recipe", data);
-    }, (answer) => this._showWhenThere(answer.recipe.id));
+      if (image.value.trim() && !file.files.length) data.image_url = image.value.trim();
+      const answer = await (recipe ? this._call("update_recipe", { recipe: recipe.id, ...data }) : this._call("add_recipe", data));
+      if (file.files.length) {
+        try {
+          answer.recipe.image = await this._upload(answer.recipe.id, file.files[0]);
+        } catch (err) {
+          answer.warning = `Saved without the photo. ${this._message(err)}`;
+        }
+      }
+      return answer;
+    }, (answer) => this._showWhenThere(answer.recipe));
     const remove = (ev) => {
       if (ev.currentTarget.dataset.sure) this._run(() => this._call("delete_recipe", { recipe: recipe.id }), () => this._toast(`${recipe.name} deleted`));
       else { ev.currentTarget.dataset.sure = "1"; ev.currentTarget.textContent = "Delete for good?"; }
@@ -646,7 +676,7 @@ class MealPlannerPanel extends HTMLElement {
       field("Name", name),
       h("div", { class: "row" }, field("People", servings), field("Minutes", time)),
       field("Ingredients, one per line", ingredients), field("Method, one step per line", steps),
-      field("Tags, with commas in between", tags), field("Description", description), field("Notes", notes), field("Link", source), field("Link to a photo", image),
+      field("Tags, with commas in between", tags), field("Description", description), field("Notes", notes), field("Link", source), field("Photo from this device", file), field("Or a link to a photo", image),
     ], [recipe && button("Delete", remove, "danger"), h("span", { class: "grow" }), button("Save", save, "main")]);
   }
 

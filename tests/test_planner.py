@@ -63,6 +63,20 @@ async def test_import(hass, act, hass_client_no_auth):
     assert (await client.get(f"/api/meal_planner/image/{recipe['image']}")).status == 404
 
 
+async def test_upload(hass, act, hass_client, hass_client_no_auth):
+    recipe = await add(act, "Stoofvlees", "1 kg runderriblap")
+    url = f"/api/meal_planner/recipe/{recipe['id']}/image"
+    client = await hass_client()
+    assert (await client.post(url, data=JPEG)).status == 200
+    image = (await act("get_recipe", recipe="Stoofvlees"))["recipe"]["image"]
+    assert await (await client.get(f"/api/meal_planner/image/{image}")).read() == JPEG
+    assert (await client.post(url, data=b"<svg>")).status == 400
+    assert (await client.post(url.replace(recipe["id"], "none"), data=JPEG)).status == 400
+    assert (await client.post(url, data=JPEG + bytes(8_000_000))).status == 413
+    assert (await (await hass_client_no_auth()).post(url, data=JPEG)).status == 401
+    assert (await act("get_recipe", recipe="Stoofvlees"))["recipe"]["image"] == image
+
+
 async def test_shopping(hass, act, on_list):
     await hass.services.async_call("todo", "add_item", {"entity_id": "todo.shopping_list", "item": "Zeep (AH)"}, blocking=True)
     await hass.services.async_call("todo", "add_item", {"entity_id": "todo.shopping_list", "item": "Room"}, blocking=True)

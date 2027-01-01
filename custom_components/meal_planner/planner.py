@@ -169,15 +169,25 @@ class Planner:
             return None
         try:
             body, _ = await fetch(self.hass, data["image_url"], MAX_IMAGE)
-            if not image_type(body):
-                raise ImportFailed("The photo is not a JPEG, PNG, WebP or AVIF file")
+            await self._set_image(recipe, body)
         except ImportFailed as err:
             return f"Saved without the photo. {err}"
+        return None
+
+    async def _set_image(self, recipe: dict[str, Any], body: bytes) -> None:
+        if not image_type(body):
+            raise ImportFailed("The photo is not a JPEG, PNG, WebP or AVIF file")
         await self._drop_image(recipe)
         image = uuid4().hex
         await self.hass.async_add_executor_job(self._write_image, image, body)
         recipe["image"] = image
-        return None
+
+    async def upload_image(self, recipe_id: str, body: bytes) -> str:
+        """Use a photo from someone's own phone or computer."""
+        recipe = self.find(recipe_id)
+        await self._set_image(recipe, body)
+        await self._save()
+        return recipe["image"]
 
     def _write_image(self, image: str, body: bytes) -> None:
         self.images.mkdir(parents=True, exist_ok=True)

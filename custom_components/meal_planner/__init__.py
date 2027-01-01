@@ -13,13 +13,14 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_LIST, DOMAIN
-from .importer import image_type
+from .importer import MAX_IMAGE, ImportFailed, image_type
 from .planner import Planner, PlannerEntry, vote_week
 from .services import async_setup_services, loaded
 
@@ -33,6 +34,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
     websocket_api.async_register_command(hass, ws_subscribe)
     hass.http.register_view(ImageView())
+    hass.http.register_view(UploadView())
     version = str((await async_get_integration(hass, DOMAIN)).version)
     await hass.http.async_register_static_paths(
         [StaticPathConfig(f"/meal_planner_app/{version}", str(Path(__file__).parent / "frontend"), True)]
@@ -122,3 +124,23 @@ class ImageView(HomeAssistantView):
             content_type=image_type(body) or "application/octet-stream",
             headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"},
         )
+
+
+class UploadView(HomeAssistantView):
+    """Take a photo for a recipe, only from people who are signed in."""
+
+    url = "/api/meal_planner/recipe/{recipe}/image"
+    name = "api:meal_planner:upload"
+
+    async def post(self, request: web.Request, recipe: str) -> web.Response:
+        """Store the photo in the body of the request."""
+        body = bytearray()
+        async for chunk in request.content.iter_chunked(65536):
+            body += chunk
+            if len(body) > MAX_IMAGE:
+                return self.json_message("The photo is too big", 413)
+        try:
+            image = await loaded(request.app["hass"]).upload_image(recipe, bytes(body))
+        except (ImportFailed, ServiceValidationError) as err:
+            return self.json_message(str(err), 400)
+        return self.json({"image": image})
