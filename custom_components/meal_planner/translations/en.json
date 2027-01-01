@@ -86,6 +86,10 @@
           "name": "Total time",
           "description": "Minutes from start to table."
         },
+        "price": {
+          "name": "Price",
+          "description": "Estimated cost of all ingredients together, for the number of people in servings, in the currency of Home Assistant. Give a sensible estimate based on supermarket prices if it is not known, and say that it is an estimate."
+        },
         "tags": {
           "name": "Tags",
           "description": "Short lower-case words to filter on, such as vegetarisch, pasta, snel. Reuse tags that get_recipes already returns."
@@ -158,6 +162,10 @@
           "name": "Total time",
           "description": "Minutes from start to table."
         },
+        "price": {
+          "name": "Price",
+          "description": "Estimated cost of all ingredients together, for the number of people in servings, in the currency of Home Assistant. Give a sensible estimate based on supermarket prices if it is not known, and say that it is an estimate."
+        },
         "tags": {
           "name": "Tags",
           "description": "Short lower-case words to filter on, such as vegetarisch, pasta, snel. Reuse tags that get_recipes already returns."
@@ -224,7 +232,7 @@
     },
     "get_plan": {
       "name": "Get plan",
-      "description": "Returns the planned meals in a period, each with the id that the other actions need.",
+      "description": "Returns the planned meals in a period, each with the id that the other actions need, and what they cost together. Recipes without a price are not in the total; no_price names them.",
       "fields": {
         "start_date": {
           "name": "Start date",

@@ -48,6 +48,7 @@ _DETAILS = {
     vol.Optional("description"): _TEXT,
     vol.Optional("servings"): vol.All(vol.Coerce(float), vol.Range(min=1, max=100)),
     vol.Optional("total_time"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1, max=20000))),
+    vol.Optional("price"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=10000))),
     vol.Optional("tags"): vol.All(cv.ensure_list_csv, [cv.string]),
     vol.Optional("steps"): vol.All(_lines, [vol.All(cv.string, str.strip, vol.Length(min=1))]),
     vol.Optional("source_url"): _web_address,
@@ -77,7 +78,8 @@ def _period(data: dict[str, Any]) -> tuple[date, date]:
 
 
 def _short(recipe: dict[str, Any]) -> dict[str, Any]:
-    return {key: recipe[key] for key in ("id", "name", "servings", "total_time", "tags", "favorite", "source_url")}
+    fields = ("id", "name", "servings", "total_time", "price", "tags", "favorite", "source_url")
+    return {key: recipe[key] for key in fields}
 
 
 def _with_warning(answer: dict[str, Any], problem: str | None) -> dict[str, Any]:
@@ -116,14 +118,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
         return {"recipe": planner.find(call.data["recipe"])}
 
     def meal(planner: Planner, entry: dict[str, Any]) -> dict[str, Any]:
-        return {**entry, "title": planner.title(entry)}
+        return {**entry, "title": planner.title(entry), "price": planner.price(entry)}
 
     async def get_plan(planner: Planner, call: ServiceCall) -> dict[str, Any]:
         start, end = _period(call.data)
+        meals = [meal(planner, entry) for entry in planner.planned(start, end)]
         return {
             "start_date": start.isoformat(),
             "end_date": end.isoformat(),
-            "meals": [meal(planner, entry) for entry in planner.planned(start, end)],
+            "meals": meals,
+            "total_price": round(sum(entry["price"] or 0 for entry in meals), 2),
+            "currency": hass.config.currency,
+            "no_price": sorted({entry["title"] for entry in meals if entry["recipe_id"] and entry["price"] is None}),
         }
 
     async def plan_meal(planner: Planner, call: ServiceCall) -> dict[str, Any]:

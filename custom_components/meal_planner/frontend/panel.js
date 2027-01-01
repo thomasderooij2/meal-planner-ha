@@ -28,6 +28,7 @@ main { max-width:1500px; margin:0 auto; padding:16px 16px 48px; }
 .btn.main:hover { filter:brightness(1.08); }
 .btn.danger { color:var(--error-color, #c00); }
 .btn:disabled { opacity:.5; cursor:default; }
+.total { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; margin:-4px 0 14px 8px; }
 .week { display:grid; gap:10px; }
 .day { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; min-width:0; }
 .day.today { border-color:var(--primary-color); box-shadow:0 0 0 1px var(--primary-color); }
@@ -264,6 +265,25 @@ class MealPlannerPanel extends HTMLElement {
     return day(text).toLocaleDateString(this._hass?.locale?.language || undefined, { timeZone: "UTC", ...options });
   }
 
+  _money(amount) {
+    const currency = this._hass?.config?.currency || "EUR";
+    return amount.toLocaleString(this._hass?.locale?.language || undefined, { style: "currency", currency });
+  }
+
+  /** What a recipe costs for some number of people, or null when it has no price. */
+  _price(recipe, servings) {
+    return recipe && recipe.price !== null ? (recipe.price * servings) / recipe.servings : null;
+  }
+
+  /** The line under the name of a recipe. */
+  _about(recipe, tags = true) {
+    return [
+      recipe.total_time && `${recipe.total_time} min`,
+      recipe.price !== null && `${this._money(this._price(recipe, 1))} p.p.`,
+      ...(tags ? recipe.tags : []),
+    ].filter(Boolean).join(" · ");
+  }
+
   _recipe(id) {
     return this._data.recipes.find((recipe) => recipe.id === id);
   }
@@ -303,6 +323,10 @@ class MealPlannerPanel extends HTMLElement {
     const start = days[0] > today ? days[0] : today;
     const shoppable = plan.filter((entry) => entry.recipe_id && entry.date >= start && entry.date <= days[6]);
     const open = shoppable.filter((entry) => entry.servings > entry.shopped_servings);
+    const cooked = plan.filter((entry) => entry.recipe_id && entry.date >= days[0] && entry.date <= days[6]);
+    const prices = cooked.map((entry) => this._price(this._recipe(entry.recipe_id), entry.servings));
+    const known = prices.filter((price) => price !== null);
+    const unknown = prices.length - known.length;
     const range = `${this._date(days[0], { day: "numeric", month: "short" })} – ${this._date(days[6], { day: "numeric", month: "short" })}`;
     return [
       h("div", { class: "bar" },
@@ -312,6 +336,9 @@ class MealPlannerPanel extends HTMLElement {
         !current && button("This week", () => { this._week = monday(today); this._render(); }),
         h("span", { class: "grow" }),
         shoppable.length > 0 && button(open.length ? `Groceries for ${open.length} ${open.length === 1 ? "meal" : "meals"}` : "Groceries added", () => this._shop(start, days[6], !open.length), `shop ${open.length ? "main" : ""}`, open.length ? "cart-plus" : "cart-check")),
+      cooked.length > 0 && h("div", { class: "total" },
+        h("span", {}, "Estimated total ", h("b", {}, known.length ? this._money(known.reduce((sum, price) => sum + price, 0)) : "–")),
+        unknown > 0 && h("span", { class: "small" }, `${unknown} ${unknown === 1 ? "meal has" : "meals have"} no price yet`)),
       h("div", { class: "week" }, days.map((date) => {
         const meals = plan.filter((entry) => entry.date === date);
         const home = this._data.results[this._week]?.days.find((item) => item.date === date);
@@ -322,15 +349,17 @@ class MealPlannerPanel extends HTMLElement {
           home?.away.length > 0 && h("div", { class: "small" }, home.nobody_home ? "Nobody home" : `Away: ${home.away.join(", ")}`),
           meals.map((entry) => this._meal(entry)));
       })),
-    ];
+    ].filter(Boolean);
   }
 
   _meal(entry) {
     const recipe = this._recipe(entry.recipe_id);
+    const price = this._price(recipe, entry.servings);
     const about = [
       entry.meal !== "dinner" && cap(entry.meal),
       recipe && `${num(entry.servings)} ${entry.servings === 1 ? "person" : "people"}`,
       recipe?.total_time && `${recipe.total_time} min`,
+      price !== null && this._money(price),
     ].filter(Boolean).join(" · ");
     return h("button", { class: "meal", type: "button", onclick: () => this._editMeal(entry) },
       photo(recipe),
@@ -362,7 +391,7 @@ class MealPlannerPanel extends HTMLElement {
             h("button", { class: "recipe", type: "button", onclick: () => this._showRecipe(recipe.id) },
               photo(recipe),
               h("div", { class: "about" }, h("div", { class: "title" }, recipe.name),
-                h("div", { class: "small" }, [recipe.favorite && "★", recipe.total_time && `${recipe.total_time} min`, ...recipe.tags].filter(Boolean).join(" · "))))))
+                h("div", { class: "small" }, [recipe.favorite && "★", this._about(recipe)].filter(Boolean).join(" · "))))))
         : h("div", { class: "empty" }, "No recipe matches."));
     };
     fill();
@@ -446,7 +475,7 @@ class MealPlannerPanel extends HTMLElement {
             return h("button", { class: "recipe", type: "button", "aria-pressed": String(liked), onclick: toggle("recipes", recipe.id) },
               photo(recipe),
               h("div", { class: "about" }, h("div", { class: "line" }, h("div", { class: "title" }, recipe.name), h("span", { class: "heart" }, icon(liked ? "heart" : "heart-outline"))),
-                h("div", { class: "small" }, [recipe.total_time && `${recipe.total_time} min`, ...recipe.tags].filter(Boolean).join(" · "))));
+                h("div", { class: "small" }, this._about(recipe))));
           }))
         : h("div", { class: "empty" }, "Add some recipes first, then you can vote for them.")),
       me && !past && h("div", { class: "sticky" },
@@ -537,7 +566,7 @@ class MealPlannerPanel extends HTMLElement {
       const text = search.value.trim();
       list.replaceChildren(
         ...this._matches(text).map((recipe) => h("li", {}, h("button", { class: "pick", type: "button", onclick: () => plan({ recipe: recipe.id }) },
-          photo(recipe), h("div", {}, h("div", { class: "title" }, recipe.name), recipe.total_time && h("div", { class: "small" }, `${recipe.total_time} min`))))),
+          photo(recipe), h("div", {}, h("div", { class: "title" }, recipe.name), h("div", { class: "small" }, this._about(recipe, false)))))),
         ...(text ? [h("li", {}, h("button", { class: "pick", type: "button", onclick: () => plan({ title: text }) }, icon("pencil-outline"), h("div", {}, `Plan “${text}” without a recipe`)))] : []));
       if (!list.children.length) list.append(h("li", { class: "small", style: "padding:12px 2px" }, "No recipes yet. Type something like “Leftovers”, or add a recipe first."));
     };
@@ -574,9 +603,13 @@ class MealPlannerPanel extends HTMLElement {
     const recipe = this._recipe(id);
     servings = servings || recipe.servings;
     const list = h("ul", { class: "list" });
-    const fill = () => list.replaceChildren(...recipe.ingredients.map((item) => h("li", { style: "padding:7px 0" }, ingredientText(item, servings / recipe.servings))));
+    const cost = h("div", { class: "small", style: "margin-top:8px" });
+    const fill = () => {
+      cost.textContent = recipe.price === null ? "" : `About ${this._money(this._price(recipe, servings))} for ${num(servings)} ${servings === 1 ? "person" : "people"}`;
+      list.replaceChildren(...recipe.ingredients.map((item) => h("li", { style: "padding:7px 0" }, ingredientText(item, servings / recipe.servings))));
+    };
     fill();
-    const about = [recipe.total_time && `${recipe.total_time} min`, ...recipe.tags].filter(Boolean).join(" · ");
+    const about = this._about(recipe);
     this._dialog(recipe.name, [
       recipe.image && h("img", { class: "hero", src: `/api/meal_planner/image/${recipe.image}`, alt: "" }),
       about && h("div", { class: "small" }, about),
@@ -584,7 +617,7 @@ class MealPlannerPanel extends HTMLElement {
       recipe.notes && h("p", { class: "pre" }, h("strong", {}, "Notes: "), recipe.notes),
       h("div", { style: "display:flex;align-items:center;justify-content:space-between;margin-top:12px" }, h("h4", { style: "margin:0" }, "Ingredients"),
         h("div", { style: "display:flex;align-items:center;gap:8px" }, h("span", { class: "small" }, "People"), this._stepper(servings, (value) => { servings = value; fill(); }))),
-      list,
+      list, cost,
       recipe.steps.length > 0 && [h("h4", {}, "Method"), h("ol", {}, recipe.steps.map((step) => h("li", {}, step)))],
       recipe.source_url && h("p", {}, h("a", { href: recipe.source_url, target: "_blank", rel: "noreferrer noopener" }, `Original on ${new URL(recipe.source_url).hostname.replace(/^www\./, "")}`)),
     ], [
@@ -631,12 +664,13 @@ class MealPlannerPanel extends HTMLElement {
   }
 
   _editRecipe(recipe) {
-    const old = recipe || { name: "", description: "", servings: this._data.servings, total_time: null, tags: [], ingredients: [], steps: [], source_url: "", notes: "" };
+    const old = recipe || { name: "", description: "", servings: this._data.servings, total_time: null, price: null, tags: [], ingredients: [], steps: [], source_url: "", notes: "" };
     const text = (value, props) => h("input", { value: value ?? "", ...props });
     const area = (value, rows, props) => h("textarea", { rows, value, ...props });
     const name = text(old.name);
     const servings = text(num(old.servings), { type: "number", min: 1, max: 100, step: "any" });
     const time = text(old.total_time, { type: "number", min: 1 });
+    const price = text(old.price, { type: "number", min: 0, step: "0.01", inputmode: "decimal" });
     const tags = text(old.tags.join(", "), { placeholder: "pasta, quick" });
     const before = new Map(old.ingredients.map((item) => [ingredientText(item), item]));
     const ingredients = area([...old.ingredients.map((item) => ingredientText(item))].join("\n"), 8, { placeholder: "500 g gehakt\n1 ui, gesnipperd" });
@@ -652,6 +686,7 @@ class MealPlannerPanel extends HTMLElement {
       if (!lines(ingredients).length) throw new Error("Add at least one ingredient");
       const data = {
         name: name.value, servings: Number(servings.value) || this._data.servings, total_time: Number(time.value) || null,
+        price: price.value === "" ? null : Number(price.value),
         tags: tags.value.split(",").map((tag) => tag.trim()).filter(Boolean),
         // Lines that were not touched keep exactly the amount and unit they had.
         ingredients: lines(ingredients).map((line) => before.get(line) || line),
@@ -674,7 +709,7 @@ class MealPlannerPanel extends HTMLElement {
     };
     this._dialog(recipe ? "Edit recipe" : "New recipe", [
       field("Name", name),
-      h("div", { class: "row" }, field("People", servings), field("Minutes", time)),
+      h("div", { class: "row" }, field("People", servings), field("Minutes", time), field(`Price in total (${this._hass.config.currency})`, price)),
       field("Ingredients, one per line", ingredients), field("Method, one step per line", steps),
       field("Tags, with commas in between", tags), field("Description", description), field("Notes", notes), field("Link", source), field("Photo from this device", file), field("Or a link to a photo", image),
     ], [recipe && button("Delete", remove, "danger"), h("span", { class: "grow" }), button("Save", save, "main")]);

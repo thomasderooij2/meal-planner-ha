@@ -63,6 +63,30 @@ async def test_import(hass, act, hass_client_no_auth):
     assert (await client.get(f"/api/meal_planner/image/{recipe['image']}")).status == 404
 
 
+async def test_price(hass, act, hass_storage):
+    await add(act, "Stoofvlees", "1 kg runderriblap", servings=4, price=22)
+    await add(act, "Soep", "1 l water")
+    await act("plan_meal", date=today(), recipe="Stoofvlees", servings=2)
+    await act("plan_meal", date=today(1), recipe="Stoofvlees", servings=3)
+    await act("plan_meal", date=today(2), recipe="Soep")
+    await act("plan_meal", date=today(3), title="Uit eten")
+    plan = await act("get_plan")
+    assert [meal["price"] for meal in plan["meals"]] == [11, 16.5, None, None]
+    assert (plan["total_price"], plan["currency"], plan["no_price"]) == (27.5, hass.config.currency, ["Soep"])
+    await act("update_recipe", recipe="Soep", price=0)
+    assert (await act("get_plan"))["no_price"] == []
+    await act("update_recipe", recipe="Stoofvlees", price=None)
+    assert (await act("get_plan"))["total_price"] == 0
+    with pytest.raises(vol.Invalid):
+        await act("update_recipe", recipe="Soep", price=-1)
+    # Recipes that were stored before there were prices.
+    for recipe in hass_storage["meal_planner"]["data"]["recipes"].values():
+        recipe.pop("price", None)
+    entry = hass.config_entries.async_entries("meal_planner")[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert [recipe["price"] for recipe in (await act("get_recipes"))["recipes"]] == [None, None]
+
+
 async def test_upload(hass, act, hass_client, hass_client_no_auth):
     recipe = await add(act, "Stoofvlees", "1 kg runderriblap")
     url = f"/api/meal_planner/recipe/{recipe['id']}/image"

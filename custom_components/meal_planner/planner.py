@@ -59,6 +59,8 @@ class Planner:
         """Read what was stored."""
         data = await self._store.async_load() or {}
         self.recipes = data.get("recipes", {})
+        for recipe in self.recipes.values():
+            recipe.setdefault("price", None)  # recipes from before 1.3
         self.plan = data.get("plan", {})
         self.votes = data.get("votes", {})
 
@@ -127,6 +129,7 @@ class Planner:
             "description": "",
             "servings": self.servings,
             "total_time": None,
+            "price": None,
             "tags": [],
             "ingredients": [],
             "steps": [],
@@ -153,7 +156,7 @@ class Planner:
         return recipe, problem
 
     async def _fill(self, recipe: dict[str, Any], data: dict[str, Any]) -> str | None:
-        for field in ("description", "servings", "total_time", "steps", "source_url", "notes", "favorite"):
+        for field in ("description", "servings", "total_time", "price", "steps", "source_url", "notes", "favorite"):
             if field in data:
                 recipe[field] = data[field]
         if "name" in data:
@@ -219,6 +222,13 @@ class Planner:
         """What is for dinner."""
         recipe = self.recipes.get(entry["recipe_id"] or "")
         return recipe["name"] if recipe else entry["title"]
+
+    def price(self, entry: dict[str, Any]) -> float | None:
+        """Estimate what a planned meal costs for the people who eat."""
+        recipe = self.recipes.get(entry["recipe_id"] or "")
+        if not recipe or recipe["price"] is None:
+            return None
+        return round(recipe["price"] * entry["servings"] / recipe["servings"], 2)
 
     def planned(self, start: date, end: date) -> list[dict[str, Any]]:
         """Return the meals from start up to and including end, in order."""

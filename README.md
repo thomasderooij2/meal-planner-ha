@@ -4,6 +4,7 @@ Recipes, a week plan and the groceries for it. Everything is stored in Home Assi
 
 - **Week**: put recipes, or just a few words such as "Leftovers", on a day.
 - **Recipes**: import from a link or type them in, with a photo from a link or your phone. Amounts scale with the number of people.
+- **Price**: give a recipe an estimated price, and the week shows what it costs for the people who eat.
 - **Groceries**: adds up the ingredients of the planned meals, lets you untick what you have, and puts the rest on any Home Assistant to-do list. Meals that were added before are not added twice.
 - **Vote**: everybody says which days they eat at home and which recipes they like. One button plans the winners.
 - **Claude**: everything the page does is also an action that Claude can use through a Home Assistant connection.
