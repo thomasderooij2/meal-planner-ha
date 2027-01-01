@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MEALS
 from .importer import ImportFailed, import_recipe
-from .planner import Planner
+from .planner import Planner, vote_week
 
 
 def _web_address(value: Any) -> str | None:
@@ -160,6 +160,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
             call.data["include_added"],
         )
 
+    async def vote(planner: Planner, call: ServiceCall) -> dict[str, Any]:
+        week = call.data.get("week") or vote_week()
+        await planner.vote(call.data["person"], week, call.data["recipes"], call.data["away"])
+        return planner.result(week)
+
+    async def get_votes(planner: Planner, call: ServiceCall) -> dict[str, Any]:
+        return planner.result(call.data.get("week") or vote_week())
+
+    async def plan_votes(planner: Planner, call: ServiceCall) -> dict[str, Any]:
+        answer = await planner.plan_votes(call.data.get("week") or vote_week())
+        return {**answer, "added": [meal(planner, entry) for entry in answer["added"]]}
+
     def register(
         name: str,
         handler: Callable[[Planner, ServiceCall], Awaitable[dict[str, Any] | None]],
@@ -235,3 +247,16 @@ def async_setup_services(hass: HomeAssistant) -> None:
             vol.Optional("exclude"): vol.All(cv.ensure_list, [cv.string]),
         },
     )
+    week = {vol.Optional("week"): cv.date}
+    register(
+        "vote",
+        vote,
+        {
+            **week,
+            vol.Required("person"): cv.string,
+            vol.Optional("recipes", default=[]): vol.All(cv.ensure_list, [cv.string]),
+            vol.Optional("away", default=[]): vol.All(cv.ensure_list, [cv.date]),
+        },
+    )
+    register("get_votes", get_votes, week, SupportsResponse.ONLY)
+    register("plan_votes", plan_votes, week)

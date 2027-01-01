@@ -7,12 +7,14 @@
         "data": {
           "shopping_list": "Shopping list",
           "servings": "Number of people",
-          "pantry": "Always at home"
+          "pantry": "Always at home",
+          "voters": "Who votes"
         },
         "data_description": {
           "shopping_list": "Groceries go to this list, unless you pick another one while shopping.",
           "servings": "Used when you plan a meal without saying for how many.",
-          "pantry": "These are left out when groceries are put on the shopping list."
+          "pantry": "These are left out when groceries are put on the shopping list.",
+          "voters": "Who votes on recipes and says which days they eat at home. Leave empty for everybody."
         }
       }
     },
@@ -26,12 +28,14 @@
         "data": {
           "shopping_list": "Shopping list",
           "servings": "Number of people",
-          "pantry": "Always at home"
+          "pantry": "Always at home",
+          "voters": "Who votes"
         },
         "data_description": {
           "shopping_list": "Groceries go to this list, unless you pick another one while shopping.",
           "servings": "Used when you plan a meal without saying for how many.",
-          "pantry": "These are left out when groceries are put on the shopping list."
+          "pantry": "These are left out when groceries are put on the shopping list.",
+          "voters": "Who votes on recipes and says which days they eat at home. Leave empty for everybody."
         }
       }
     }
@@ -347,6 +351,48 @@
         "include_added": {
           "name": "Include what was added before",
           "description": "Also count meals whose ingredients were already put on the shopping list."
+        }
+      }
+    },
+    "vote": {
+      "name": "Vote",
+      "description": "Stores one person's answers for a week: which recipes they like and which days they do not eat at home. Replaces the earlier answers of that person for that week.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "Who answers: the person entity or the name."
+        },
+        "recipes": {
+          "name": "Recipes",
+          "description": "Ids or exact names of the recipes they like."
+        },
+        "away": {
+          "name": "Days away",
+          "description": "Dates on which they do not eat at home."
+        },
+        "week": {
+          "name": "Week",
+          "description": "Any day in the week. Defaults to the coming week, or until Wednesday to the current one."
+        }
+      }
+    },
+    "get_votes": {
+      "name": "Get votes",
+      "description": "Returns the recipes in order of votes, who is away on which day, and who has not answered yet.",
+      "fields": {
+        "week": {
+          "name": "Week",
+          "description": "Any day in the week. Defaults to the coming week, or until Wednesday to the current one."
+        }
+      }
+    },
+    "plan_votes": {
+      "name": "Plan the winners",
+      "description": "Puts the recipes with the most votes on the days that have no dinner yet. Days on which nobody is home stay empty.",
+      "fields": {
+        "week": {
+          "name": "Week",
+          "description": "Any day in the week. Defaults to the coming week, or until Wednesday to the current one."
         }
       }
     }

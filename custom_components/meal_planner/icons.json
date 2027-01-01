@@ -47,6 +47,15 @@
     },
     "add_groceries": {
       "service": "mdi:cart-plus"
+    },
+    "vote": {
+      "service": "mdi:vote"
+    },
+    "get_votes": {
+      "service": "mdi:poll"
+    },
+    "plan_votes": {
+      "service": "mdi:calendar-star"
     }
   }
 }

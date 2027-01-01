@@ -314,3 +314,39 @@ add_groceries:
       required: false
       selector:
         boolean: null
+vote:
+  fields:
+    person:
+      required: true
+      selector:
+        entity:
+          filter:
+          - domain: person
+    recipes:
+      required: false
+      example: '["Spaghetti bolognese"]'
+      selector:
+        text:
+          multiple: true
+    away:
+      required: false
+      example: '["2027-01-06"]'
+      selector:
+        text:
+          multiple: true
+    week:
+      required: false
+      selector:
+        date: null
+get_votes:
+  fields:
+    week:
+      required: false
+      selector:
+        date: null
+plan_votes:
+  fields:
+    week:
+      required: false
+      selector:
+        date: null

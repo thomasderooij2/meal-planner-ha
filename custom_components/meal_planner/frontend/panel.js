@@ -83,6 +83,18 @@ a { color:var(--primary-color); }
 .error { color:var(--error-color, #c00); margin:0 0 12px; }
 .error:empty { display:none; }
 .toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:9; max-width:calc(100vw - 32px); padding:12px 20px; border-radius:8px; background:#323232; color:#fff; }
+.heart { color:var(--soft); }
+.recipe[aria-pressed=true] { border-color:var(--primary-color); box-shadow:0 0 0 1px var(--primary-color); }
+.recipe[aria-pressed=true] .heart { color:var(--error-color, #c00); }
+.recipe .line { display:flex; gap:8px; align-items:flex-start; justify-content:space-between; }
+.days { display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:8px; }
+.days button { border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--card); min-height:72px; }
+.days button[aria-pressed=true] { background:var(--tint); border-color:var(--primary-color); }
+.days button:disabled { opacity:.5; cursor:default; }
+.panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:20px; }
+.panel h3, main > h3 { margin:0 0 10px; font-size:17px; font-weight:500; }
+main > h3 { margin-top:24px; }
+.sticky { position:sticky; bottom:0; display:flex; align-items:center; gap:12px; justify-content:flex-end; padding:12px 0; margin-top:16px; background:var(--primary-background-color); }
 @container (min-width:1000px) {
   .week { grid-template-columns:repeat(7, minmax(0, 1fr)); align-items:stretch; }
   .day { min-height:260px; }
@@ -162,6 +174,24 @@ class MealPlannerPanel extends HTMLElement {
     if (this._menu) this._menu.hidden = !this._needsMenu();
   }
 
+  /** The address decides what shows, so that a notification can open the vote. */
+  set route(route) {
+    this._route = route;
+    const tab = { "/recipes": "recipes", "/vote": "vote" }[route?.path] || "week";
+    if (tab === this._tab) return;
+    this._tab = tab;
+    this._render();
+  }
+
+  _open(tab) {
+    this._tab = tab;
+    if (this._route) {
+      history.replaceState(null, "", this._route.prefix + (tab === "week" ? "" : `/${tab}`));
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: true } }));
+    }
+    this._render();
+  }
+
   connectedCallback() {
     this._subscribe();
     this._render();
@@ -235,14 +265,14 @@ class MealPlannerPanel extends HTMLElement {
   _render() {
     const typing = this.shadowRoot.activeElement?.classList.contains("search");
     const tab = (id, label) =>
-      h("button", { class: "tab", role: "tab", type: "button", "aria-selected": String(this._tab === id), onclick: () => { this._tab = id; this._render(); } }, label);
+      h("button", { class: "tab", role: "tab", type: "button", "aria-selected": String(this._tab === id), onclick: () => this._open(id) }, label);
     this._menu = iconButton("menu", "Open menu", () => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true })));
     this._menu.hidden = !this._needsMenu();
     const page = h("main");
     if (this._failed) page.append(h("div", { class: "empty" }, h("p", {}, this._failed)));
     else if (!this._data) page.append(h("div", { class: "empty" }, "Loading…"));
-    else page.append(...(this._tab === "week" ? this._weekPage() : this._recipesPage()));
-    this._root.replaceChildren(h("header", {}, this._menu, h("h1", {}, "Meals"), h("div", { role: "tablist", style: "display:flex;height:100%" }, tab("week", "Week"), tab("recipes", "Recipes"))), page);
+    else page.append(...({ week: () => this._weekPage(), recipes: () => this._recipesPage(), vote: () => this._votePage() })[this._tab]());
+    this._root.replaceChildren(h("header", {}, this._menu, h("h1", {}, "Meals"), h("div", { role: "tablist", style: "display:flex;height:100%" }, tab("week", "Week"), tab("recipes", "Recipes"), tab("vote", "Vote"))), page);
     if (typing) this._root.querySelector(".search")?.focus();
   }
 
@@ -265,10 +295,12 @@ class MealPlannerPanel extends HTMLElement {
         shoppable.length > 0 && button(open.length ? `Groceries for ${open.length} ${open.length === 1 ? "meal" : "meals"}` : "Groceries added", () => this._shop(start, days[6], !open.length), `shop ${open.length ? "main" : ""}`, open.length ? "cart-plus" : "cart-check")),
       h("div", { class: "week" }, days.map((date) => {
         const meals = plan.filter((entry) => entry.date === date);
+        const home = this._data.results[this._week]?.days.find((item) => item.date === date);
         return h("section", { class: `day ${date === today ? "today" : date < today ? "past" : ""}` },
           h("div", {},
             h("h3", {}, cap(this._date(date, { weekday: "long" })), " ", h("span", {}, this._date(date, { day: "numeric", month: "short" }))),
             iconButton("plus", `Plan a meal on ${this._date(date, { weekday: "long" })}`, () => this._pick(date))),
+          home?.away.length > 0 && h("div", { class: "small" }, home.nobody_home ? "Nobody home" : `Away: ${home.away.join(", ")}`),
           meals.map((entry) => this._meal(entry)));
       })),
     ];
@@ -324,6 +356,106 @@ class MealPlannerPanel extends HTMLElement {
         h("button", { class: "chip", type: "button", "aria-pressed": String(tag === this._tag), onclick: () => { this._tag = tag === this._tag ? "" : tag; this._render(); } }, tag === "★" ? "★ Favorites" : tag))),
       grid,
     ].filter(Boolean);
+  }
+
+  /** Who is answering: the person of this login, or whoever was chosen on this device. */
+  _me() {
+    const { voters } = this._data;
+    const own = voters.find((voter) => voter.user_id && voter.user_id === this._hass.user?.id);
+    let chosen = this._person;
+    if (!chosen && !own) {
+      try { chosen = localStorage.getItem("meal-planner-person"); } catch { /* storage is off */ }
+    }
+    return voters.find((voter) => voter.id === chosen) || own;
+  }
+
+  _votePage() {
+    const { voters, recipes, today } = this._data;
+    const week = (this._voteWeek ||= this._data.vote_week);
+    const days = Array.from({ length: 7 }, (_, i) => iso(day(week, i)));
+    const me = this._me();
+    const result = this._data.results[week];
+    const saved = me && this._data.votes[week]?.[me.id];
+    const move = (by) => () => { this._voteWeek = iso(day(week, by)); this._render(); };
+    if (!voters.length) return [h("div", { class: "empty" }, h("p", {}, "There are no people in Home Assistant yet. Add them under Settings, People."))];
+
+    // What is ticked but not saved yet is kept per person and week, whatever else changes.
+    const key = `${week} ${me?.id}`;
+    this._drafts ||= {};
+    const draft = this._drafts[key] || { recipes: [...(saved?.recipes || [])], away: [...(saved?.away || [])], changed: false };
+    draft.recipes = draft.recipes.filter((id) => this._recipe(id));
+    const toggle = (field, value) => () => {
+      draft[field] = draft[field].includes(value) ? draft[field].filter((item) => item !== value) : [...draft[field], value];
+      draft.changed = true;
+      this._drafts[key] = draft;
+      this._render();
+    };
+    const save = async (ev) => {
+      ev.currentTarget.disabled = true;
+      try {
+        await this._call("vote", { person: me.id, week, recipes: draft.recipes, away: draft.away });
+        delete this._drafts[key];
+        this._toast("Your answers are saved");
+      } catch (err) {
+        this._toast(this._message(err));
+      }
+      this._render();
+    };
+    const who = h("select", { "aria-label": "Who are you?", onchange: (ev) => {
+      this._person = ev.target.value;
+      try { localStorage.setItem("meal-planner-person", this._person); } catch { /* storage is off */ }
+      this._render();
+    } }, !me && h("option", { value: "", selected: true, disabled: true }, "Who are you?"), voters.map((voter) => h("option", { value: voter.id, selected: voter === me }, voter.name)));
+    const past = days[6] < today;
+    return [
+      h("div", { class: "bar" },
+        iconButton("chevron-left", "Previous week", move(-7)),
+        h("h2", {}, `${this._date(days[0], { day: "numeric", month: "short" })} – ${this._date(days[6], { day: "numeric", month: "short" })}`),
+        iconButton("chevron-right", "Next week", move(7)),
+        h("span", { class: "grow" }), h("div", {}, who)),
+      result && this._voteResult(result, past),
+      me && !past && h("h3", {}, "When do you eat at home?"),
+      me && !past && h("div", { class: "days" }, days.map((date) => {
+        const home = !draft.away.includes(date);
+        return h("button", { type: "button", "aria-pressed": String(home), disabled: date < today, onclick: toggle("away", date) },
+          h("div", { class: "title" }, cap(this._date(date, { weekday: "long" }))), h("div", { class: "small" }, home ? "At home" : "Not at home"));
+      })),
+      me && !past && h("h3", {}, "What would you like to eat?"),
+      me && !past && (recipes.length
+        ? h("div", { class: "recipes" }, recipes.map((recipe) => {
+            const liked = draft.recipes.includes(recipe.id);
+            return h("button", { class: "recipe", type: "button", "aria-pressed": String(liked), onclick: toggle("recipes", recipe.id) },
+              photo(recipe),
+              h("div", { class: "about" }, h("div", { class: "line" }, h("div", { class: "title" }, recipe.name), h("span", { class: "heart" }, icon(liked ? "heart" : "heart-outline"))),
+                h("div", { class: "small" }, [recipe.total_time && `${recipe.total_time} min`, ...recipe.tags].filter(Boolean).join(" · "))));
+          }))
+        : h("div", { class: "empty" }, "Add some recipes first, then you can vote for them.")),
+      me && !past && h("div", { class: "sticky" },
+        h("span", { class: "small" }, draft.changed ? "Not saved yet" : saved ? "Saved" : ""),
+        button("Save my answers", save, "main", "check")),
+    ].filter(Boolean);
+  }
+
+  _voteResult(result, past) {
+    const plan = async (ev) => {
+      ev.currentTarget.disabled = true;
+      try {
+        const { added, days_without_dinner: without } = await this._call("plan_votes", { week: result.week });
+        this._week = result.week;
+        this._open("week");
+        this._toast(added.length ? `${added.length} ${added.length === 1 ? "dinner" : "dinners"} planned${without.length ? `, ${without.length} ${without.length === 1 ? "day" : "days"} still open` : ""}` : "Nothing to plan: no free days, or no votes left");
+      } catch (err) {
+        this._toast(this._message(err));
+        this._render();
+      }
+    };
+    return h("section", { class: "panel" },
+      h("h3", {}, result.missing.length ? `Still waiting for ${result.missing.join(" and ")}` : "Everybody has answered"),
+      result.recipes.length > 0 && h("ul", { class: "list" }, result.recipes.slice(0, 7).map((recipe) =>
+        h("li", { style: "padding:7px 0" }, h("span", { class: "title" }, recipe.name), h("span", { class: "small" }, ` · ${recipe.by.join(", ")}`)))),
+      result.days.filter((item) => item.away.length).map((item) =>
+        h("div", { class: "small" }, `${cap(this._date(item.date, { weekday: "long" }))}: ${item.nobody_home ? "nobody home" : `${item.away.join(", ")} away`}`)),
+      !past && result.recipes.length > 0 && h("div", { style: "margin-top:12px" }, button("Plan the winners", plan, result.missing.length ? "" : "main", "calendar-star")));
   }
 
   // Dialogs

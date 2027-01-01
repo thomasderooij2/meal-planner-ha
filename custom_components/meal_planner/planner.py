@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -20,6 +20,7 @@ from .const import (
     CONF_LIST,
     CONF_PANTRY,
     CONF_SERVINGS,
+    CONF_VOTERS,
     DEFAULT_PANTRY,
     DEFAULT_SERVINGS,
     DOMAIN,
@@ -30,6 +31,16 @@ from .importer import MAX_IMAGE, ImportFailed, fetch, image_type
 type PlannerEntry = ConfigEntry[Planner]
 
 
+def monday(day: date) -> date:
+    """Return the first day of the week that day is in."""
+    return day - timedelta(days=day.weekday())
+
+
+def vote_week() -> date:
+    """Return the week to vote for: this week until Wednesday, after that the next one."""
+    return monday(dt_util.now().date() + timedelta(days=4))
+
+
 class Planner:
     """Everything Meal Planner knows, and the only place that changes it."""
 
@@ -38,6 +49,7 @@ class Planner:
         self.entry = entry
         self.recipes: dict[str, dict[str, Any]] = {}
         self.plan: dict[str, dict[str, Any]] = {}
+        self.votes: dict[str, dict[str, dict[str, Any]]] = {}  # Monday, person, answers
         self.images = Path(hass.config.path(DOMAIN, "images"))
         self._store: Store[dict[str, Any]] = Store(hass, 1, DOMAIN)
         self._listeners: set[Callable[[], None]] = set()
@@ -48,9 +60,10 @@ class Planner:
         data = await self._store.async_load() or {}
         self.recipes = data.get("recipes", {})
         self.plan = data.get("plan", {})
+        self.votes = data.get("votes", {})
 
     async def _save(self) -> None:
-        await self._store.async_save({"recipes": self.recipes, "plan": self.plan})
+        await self._store.async_save({"recipes": self.recipes, "plan": self.plan, "votes": self.votes})
         self.notify()
 
     @callback
@@ -183,6 +196,9 @@ class Planner:
         for entry in self.plan.values():
             if entry["recipe_id"] == recipe["id"]:
                 entry.update(recipe_id=None, title=recipe["name"])
+        for answers in self.votes.values():
+            for answer in answers.values():
+                answer["recipes"] = [voted for voted in answer["recipes"] if voted != recipe["id"]]
         await self._drop_image(recipe)
         await self._save()
         return recipe
@@ -244,6 +260,99 @@ class Planner:
         """Take a meal off the plan."""
         del self.plan[self._entry(entry_id)["id"]]
         await self._save()
+
+    # Votes
+
+    @property
+    def voters(self) -> list[dict[str, Any]]:
+        """Return who has a say: the people from the options, or else everybody."""
+        chosen = self.entry.options.get(CONF_VOTERS)
+        return [
+            {"id": state.entity_id, "name": state.name, "user_id": state.attributes.get("user_id")}
+            for state in sorted(self.hass.states.async_all("person"), key=lambda state: state.name)
+            if not chosen or state.entity_id in chosen
+        ]
+
+    def _voter(self, person: str) -> str:
+        for voter in self.voters:
+            if person == voter["id"] or ing.key(person) == ing.key(voter["name"]):
+                return voter["id"]
+        raise ServiceValidationError(f"'{person}' is not one of the people who vote")
+
+    async def vote(self, person: str, week: date, recipes: list[str], away: list[date]) -> None:
+        """Store someone's answers for a week, in place of earlier ones."""
+        voter = self._voter(person)
+        start = monday(week)
+        if any(monday(day) != start for day in away):
+            raise ServiceValidationError("The days away are not all in the week of the vote")
+        answer = {
+            "recipes": list(dict.fromkeys(self.find(recipe)["id"] for recipe in recipes)),
+            "away": sorted({day.isoformat() for day in away}),
+        }
+        oldest = (dt_util.now().date() - timedelta(days=90)).isoformat()
+        self.votes = {week: answers for week, answers in self.votes.items() if week >= oldest}
+        self.votes.setdefault(start.isoformat(), {})[voter] = answer
+        await self._save()
+
+    def result(self, week: date) -> dict[str, Any]:
+        """Count the votes of a week, and who eats at home. No answer yet counts as at home."""
+        start = monday(week)
+        answers = self.votes.get(start.isoformat(), {})
+        voters = self.voters
+        voted = [(voter["name"], answers[voter["id"]]) for voter in voters if voter["id"] in answers]
+        likes: dict[str, list[str]] = {}
+        for name, answer in voted:
+            for recipe in answer["recipes"]:
+                likes.setdefault(recipe, []).append(name)
+        # Equal votes: first what was not on the table for the longest time.
+        last = {entry["recipe_id"]: entry["date"] for entry in sorted(self.plan.values(), key=lambda entry: entry["date"])}
+        ranking = sorted(
+            likes, key=lambda recipe: (-len(likes[recipe]), last.get(recipe, ""), ing.key(self.recipes[recipe]["name"]))
+        )
+        days = []
+        for number in range(7):
+            day = (start + timedelta(days=number)).isoformat()
+            away = [name for name, answer in voted if day in answer["away"]]
+            days.append({"date": day, "away": away, "nobody_home": bool(voters) and len(away) == len(voters)})
+        return {
+            "week": start.isoformat(),
+            "answered": [name for name, _ in voted],
+            "missing": [voter["name"] for voter in voters if voter["id"] not in answers],
+            "missing_ids": [voter["id"] for voter in voters if voter["id"] not in answers],
+            "recipes": [{"id": r, "name": self.recipes[r]["name"], "votes": len(likes[r]), "by": likes[r]} for r in ranking],
+            "days": days,
+        }
+
+    async def plan_votes(self, week: date) -> dict[str, Any]:
+        """Put the winners on the days that somebody is home and no dinner is planned."""
+        result = self.result(week)
+        start = monday(week)
+        planned = self.planned(start, start + timedelta(days=6))
+        taken = {entry["date"] for entry in planned if entry["meal"] == "dinner"}
+        used = {entry["recipe_id"] for entry in planned}
+        winners = iter([recipe["id"] for recipe in result["recipes"] if recipe["id"] not in used])
+        added, without = [], []
+        for day in result["days"]:
+            if day["date"] < dt_util.now().date().isoformat() or day["date"] in taken or day["nobody_home"]:
+                continue
+            if (recipe := next(winners, None)) is None:
+                without.append(day["date"])
+                continue
+            entry = {
+                "id": uuid4().hex,
+                "date": day["date"],
+                "meal": "dinner",
+                "recipe_id": recipe,
+                "title": "",
+                "servings": max(1, self.servings - len(day["away"])),
+                "note": "",
+                "shopped_servings": 0,
+            }
+            self.plan[entry["id"]] = entry
+            added.append(entry)
+        if added:
+            await self._save()
+        return {"added": added, "days_without_dinner": without}
 
     # Shopping
 

@@ -18,6 +18,7 @@ from .const import (
     CONF_LIST,
     CONF_PANTRY,
     CONF_SERVINGS,
+    CONF_VOTERS,
     DEFAULT_PANTRY,
     DEFAULT_SERVINGS,
     DOMAIN,
@@ -34,6 +35,9 @@ def _form(hass: HomeAssistant, now: dict[str, Any]) -> vol.Schema:
             ),
             vol.Optional(CONF_PANTRY, default=now.get(CONF_PANTRY, DEFAULT_PANTRY)): selector.TextSelector(
                 selector.TextSelectorConfig(multiple=True)
+            ),
+            vol.Optional(CONF_VOTERS, default=now.get(CONF_VOTERS, [])): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="person", multiple=True)
             ),
         }
     )

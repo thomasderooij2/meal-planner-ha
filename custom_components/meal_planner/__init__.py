@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import CONF_LIST, DOMAIN
 from .importer import image_type
-from .planner import Planner, PlannerEntry
+from .planner import Planner, PlannerEntry, vote_week
 from .services import async_setup_services, loaded
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -87,6 +87,10 @@ async def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConn
                 "recipes": planner.search(),
                 "plan": planner.planned(today - timedelta(days=90), today + timedelta(days=366)),
                 "servings": planner.servings,
+                "voters": planner.voters,
+                "vote_week": vote_week().isoformat(),
+                "votes": planner.votes,
+                "results": {week: planner.result(date.fromisoformat(week)) for week in planner.votes},
                 "list": planner.entry.options.get(CONF_LIST),
             },
         )

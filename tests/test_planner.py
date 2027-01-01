@@ -138,6 +138,14 @@ async def test_page_and_reload(hass, act, entry, hass_ws_client, hass_read_only_
     await act("plan_meal", date=today(), recipe="Pasta")
     assert len((await client.receive_json())["event"]["plan"]) == 1
 
+    hass.states.async_set("person.anna", "home", {"friendly_name": "Anna", "user_id": "abc"})
+    week = (await act("vote", person="Anna", recipes=["Pasta"]))["week"]
+    event = (await client.receive_json())["event"]
+    assert event["vote_week"] == week
+    assert event["voters"] == [{"id": "person.anna", "name": "Anna", "user_id": "abc"}]
+    assert len(event["votes"][week]["person.anna"]["recipes"]) == 1
+    assert event["results"][week]["recipes"][0]["by"] == ["Anna"]
+
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     await hass.config_entries.options.async_configure(flow["flow_id"], {"shopping_list": "todo.shopping_list", "servings": 5, "pantry": ["pasta"]})
     assert (await client.receive_json())["event"]["servings"] == 5
@@ -157,3 +165,48 @@ async def test_setup_form(hass):
     done = await hass.config_entries.flow.async_configure(form["flow_id"], {"shopping_list": "todo.x", "servings": 4})
     assert done["type"] is FlowResultType.CREATE_ENTRY
     assert done["options"]["servings"] == 4
+
+
+async def test_votes(hass, act, entry, freezer: FrozenDateTimeFactory):
+    freezer.move_to("2027-01-03 10:00:00+01:00")  # a Sunday
+    for name in ("Anna", "Bram"):
+        hass.states.async_set(f"person.{name.lower()}", "home", {"friendly_name": name, "user_id": None})
+    for name in ("Pasta", "Soep", "Curry"):
+        await add(act, name, "1 ui")
+    await act("plan_meal", date="2026-12-30", recipe="Curry")
+    await act("plan_meal", date="2027-01-05", title="Restjes")
+
+    await act("vote", person="person.anna", recipes=["Pasta", "Curry"], away=["2027-01-04", "2027-01-06"])
+    result = await act("vote", person="bram", recipes=["Soep", "Curry"], away="2027-01-06")
+    assert result["week"] == "2027-01-04"
+    assert result["missing"] == []
+    assert [(r["name"], r["votes"]) for r in result["recipes"]] == [("Curry", 2), ("Pasta", 1), ("Soep", 1)]
+    assert [d["away"] for d in result["days"][:3]] == [["Anna"], [], ["Anna", "Bram"]]
+    assert result["days"][2]["nobody_home"]
+
+    result = await act("vote", person="Bram", recipes=["Soep"])  # changed their mind
+    assert [r["name"] for r in result["recipes"]] == ["Pasta", "Soep", "Curry"]  # Curry was eaten last week
+    await act("vote", person="Bram", recipes=["Soep"], away=["2027-01-06"])
+
+    plan = await act("plan_votes")
+    assert [(m["date"], m["title"], m["servings"]) for m in plan["added"]] == [
+        ("2027-01-04", "Pasta", 1),
+        ("2027-01-07", "Soep", 2),
+        ("2027-01-08", "Curry", 2),
+    ]
+    assert plan["days_without_dinner"] == ["2027-01-09", "2027-01-10"]
+    assert (await act("plan_votes"))["added"] == []
+
+    for wrong in ({"person": "Kees"}, {"person": "Anna", "away": ["2027-01-20"]}, {"person": "Anna", "recipes": ["Vis"]}):
+        with pytest.raises(ServiceValidationError):
+            await act("vote", **wrong)
+    await act("delete_recipe", recipe="Soep")
+    assert {r["name"] for r in (await act("get_votes"))["recipes"]} == {"Curry", "Pasta"}
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "voters": ["person.anna"]})
+    assert (await act("get_votes"))["answered"] == ["Anna"]
+    freezer.move_to("2027-01-06 23:00:00+01:00")  # Wednesday: still this week
+    assert (await act("get_votes"))["week"] == "2027-01-04"
+    freezer.move_to("2027-01-07 01:00:00+01:00")
+    assert await act("get_votes") | {"days": 0} == {
+        "week": "2027-01-11", "answered": [], "missing": ["Anna"], "missing_ids": ["person.anna"], "recipes": [], "days": 0
+    }
